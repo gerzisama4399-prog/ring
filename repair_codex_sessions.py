@@ -19,7 +19,7 @@ def repair(root):
         targets=[dict(row) for row in db.execute("SELECT * FROM slice_dispatches WHERE target_ai='Codex' AND session_id!=''")]
     if any(t['status']=='执行中' for t in targets):
         raise ValueError('请先等待后台派单结束，再修复历史会话。')
-    with sqlite3.connect('file:'+str(home/'state_5.sqlite')+'?mode=ro',uri=True) as db:
+    with sqlite3.connect((home/'state_5.sqlite').as_uri()+'?mode=ro',uri=True) as db:
         for task in targets:
             row=db.execute('SELECT rollout_path FROM threads WHERE id=?',(task['session_id'],)).fetchone()
             if not row: raise ValueError('找不到派单关联的会话。')

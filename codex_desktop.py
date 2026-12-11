@@ -1,10 +1,11 @@
 """The local Codex App Server transport and macOS desktop launcher."""
 
-import fcntl
+import platform_compat as fcntl
 import json
 import os
 import plistlib
-import select
+from queue import Queue, Empty
+from threading import Thread
 import signal
 import subprocess
 import sys
@@ -26,6 +27,20 @@ class AppServer:
         self.notifications = deque()
         self.request_id = 0
         self.check_cancelled = check_cancelled
+        self.chunks = Queue()
+        def read_stdout():
+            try:
+                while True:
+                    chunk = process.stdout.read(65536)
+                    if not chunk:
+                        break
+                    self.chunks.put(chunk)
+            except (OSError, ValueError) as error:
+                self.chunks.put(error)
+            finally:
+                self.chunks.put(None)
+        self.reader = Thread(target=read_stdout, name="codex-stdout", daemon=True)
+        self.reader.start()
 
     def send(self, message):
         pending = memoryview(json.dumps(message, ensure_ascii=False).encode() + b"\n")
@@ -50,10 +65,11 @@ class AppServer:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise AppServerError("等待 Codex App Server 响应超时。")
-            if not select.select([self.process.stdout], [], [], min(remaining, 0.25))[0]:
+            try:
+                chunk = self.chunks.get(timeout=min(remaining, .25))
+            except Empty:
                 continue
-            chunk = os.read(self.process.stdout.fileno(), 65536)
-            if not chunk:
+            if chunk is None or isinstance(chunk, Exception):
                 raise AppServerError(f"Codex App Server 提前退出（退出码 {self.process.poll()}）。")
             self.buffer.extend(chunk)
 
@@ -90,8 +106,8 @@ class AppServer:
 @contextmanager
 def app_server(executable, root, env, settings, *, check_cancelled=None):
     with tempfile.TemporaryFile() as stderr, subprocess.Popen(
-        [executable, "app-server", "--listen", "stdio://", *settings], cwd=root, env=env,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, bufsize=0, start_new_session=True,
+        fcntl.command_argv([executable, "app-server", "--listen", "stdio://", *settings]), cwd=root, env=env,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, bufsize=0, **fcntl.process_group_options(),
     ) as process:
         server = AppServer(process, check_cancelled)
         try:
@@ -100,24 +116,19 @@ def app_server(executable, root, env, settings, *, check_cancelled=None):
             server.send({"method": "initialized"})
             yield server
         except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            fcntl.kill_process_tree(process)
             raise
         finally:
             try:
                 process.stdin.close()
-            except BrokenPipeError:
+            except (OSError, ValueError):
                 pass
             try:
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                fcntl.kill_process_tree(process)
                 process.wait()
+            server.reader.join(timeout=.5)
 
 
 def desktop_bundle():
@@ -137,6 +148,9 @@ def desktop_bundle():
 
 
 def open_desktop(app, thread_url):
+    if fcntl.WINDOWS:
+        os.startfile(thread_url)
+        return
     subprocess.run(["/usr/bin/open", "-a", str(app), thread_url], stdin=subprocess.DEVNULL,
                    capture_output=True, timeout=8, check=True)
 
@@ -173,7 +187,7 @@ def run_terminal(lock_path, command):
             return 1
         set_handoff(lock, "terminal")
         try:
-            return subprocess.call(command)
+            return subprocess.call(fcntl.command_argv(command))
         finally:
             set_handoff(lock, None)
 

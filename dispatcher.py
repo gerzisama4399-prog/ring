@@ -1,6 +1,6 @@
 """Run local dispatches off the recording and web request threads."""
 
-import fcntl
+import platform_compat as fcntl
 import http.client
 import json
 import logging
@@ -284,6 +284,10 @@ def _cli_settings(root, folder, slice_id, *, slice_ids=None, use_web_search=Fals
 def _cli_env():
     allowed = {"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TMPDIR", "CODEX_HOME",
                "CODEX_API_KEY", "OPENAI_API_KEY"}
+    if fcntl.WINDOWS:
+        allowed.update({"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+                        "HOMEDRIVE", "HOMEPATH", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)"})
+        return {key: value for key, value in os.environ.items() if key.upper() in allowed or key.upper().startswith("LC_")}
     return {key: value for key, value in os.environ.items() if key in allowed or key.startswith("LC_")}
 
 
@@ -546,7 +550,7 @@ def _isolated_settings(executable, root, folder, slice_id, *, slice_ids=None, us
     settings = _cli_settings(root, folder, slice_id, slice_ids=slice_ids, use_web_search=use_web_search, thread_kind=thread_kind)
     # App Server and terminal resume load user config. Keep only the slice-scoped MCP.
     query = [executable, "--disable", "plugins", "mcp", "list", "--json"]
-    result = subprocess.run(query, cwd=root, env=_cli_env(), capture_output=True, text=True, timeout=5, check=True)
+    result = subprocess.run(fcntl.command_argv(query), cwd=root, env=_cli_env(), capture_output=True, text=True, timeout=5, check=True)
     for server in json.loads(result.stdout):
         name = server["name"]
         if name != "ring_hub" and server["enabled"]:
@@ -623,7 +627,7 @@ def _open_codex(root, dispatch_id, surface, release_desktop, lock_path, lock, st
 
 
 def _open_desktop_thread(root, dispatch, folder, executable, title, lock, state):
-    bundle = desktop_bundle() if sys.platform == "darwin" else None
+    bundle = "windows-protocol" if fcntl.WINDOWS else desktop_bundle() if sys.platform == "darwin" else None
     if not bundle or not executable:
         return {"desktop_opened": False, "message": "找不到支持本机会话的 Codex 客户端，可在系统终端恢复。"}
     session_id = dispatch["session_id"]
@@ -678,11 +682,23 @@ def _open_terminal(root, dispatch, folder, executable, lock_path, lock):
     else:
         message = "找不到 Codex CLI，请在可用的终端复制命令继续。"
     resume = [executable or "codex", "resume", "--no-daemon", "-C", str(root), *settings, dispatch["session_id"]]
-    if codex_home := os.environ.get("CODEX_HOME"):
+    if not fcntl.WINDOWS and (codex_home := os.environ.get("CODEX_HOME")):
         resume[:0] = ["/usr/bin/env", f"CODEX_HOME={Path(codex_home).expanduser().resolve()}"]
     wrapper = Path(__file__).resolve().with_name("codex_desktop.py")
     command = f"cd -- {shlex.quote(str(root))} && " + shlex.join([sys.executable, "-B", str(wrapper), str(lock_path), *resume])
-    if not message and sys.platform == "darwin":
+    if fcntl.WINDOWS:
+        argv = [sys.executable, "-B", str(wrapper), str(lock_path), *resume]
+        command = subprocess.list2cmdline(argv)
+        if not message:
+            set_handoff(lock, "terminal")
+            try:
+                subprocess.Popen([os.environ.get("COMSPEC", "cmd.exe"), "/d", "/k", command], cwd=root,
+                                 creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
+                opened = True
+            except OSError:
+                set_handoff(lock, None)
+                message = "未能打开系统终端，请复制命令到终端继续。"
+    elif not message and sys.platform == "darwin":
         set_handoff(lock, "terminal")
         try:
             subprocess.run(["/usr/bin/osascript", "-e", TERMINAL_SCRIPT, command], stdin=subprocess.DEVNULL,

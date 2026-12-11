@@ -1,6 +1,6 @@
 """Fail closed on staged secrets, personal identifiers or runtime data; print paths only."""
 import os
-import pwd
+import getpass
 import re
 import subprocess
 from pathlib import Path
@@ -8,7 +8,7 @@ from pathlib import Path
 
 def audit():
     names=subprocess.check_output(['git','diff','--cached','--name-only','--diff-filter=ACMR','-z']).decode().split('\0')
-    forbidden=[pwd.getpwuid(os.getuid()).pw_name]
+    forbidden=[getpass.getuser()]
     config=Path('.底座数据/分发配置.json')
     if config.exists():
         import json

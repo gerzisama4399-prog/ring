@@ -1,5 +1,5 @@
 import hashlib
-import fcntl
+import platform_compat as fcntl
 import html
 import json
 import re
@@ -161,16 +161,7 @@ def user_perspective_config(root):
 
 
 def _atomic_text(path, text):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        temporary = file.name
-        try:
-            file.write(text.encode("utf-8"))
-            file.flush()
-            os.fsync(file.fileno())
-            os.replace(temporary, path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+    fcntl.atomic_bytes(path, text.encode("utf-8"))
 
 
 def save_dispatch_config(root, **updates):

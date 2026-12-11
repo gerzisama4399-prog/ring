@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unicodedata
+from platform_compat import atomic_bytes
 
 
 def job_id(filename):
@@ -24,14 +25,7 @@ def read_job(path):
 
 
 def write_job(path, job):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
-        try:
-            json.dump(job, file, ensure_ascii=False)
-            file.flush()
-            os.replace(file.name, path)
-        finally:
-            if os.path.exists(file.name):
-                os.unlink(file.name)
+    atomic_bytes(path, json.dumps(job, ensure_ascii=False).encode("utf-8"))
 
 
 def recording_job(data, source, signature):

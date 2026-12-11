@@ -5,6 +5,16 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from platform_compat import WINDOWS, atomic_bytes
+
+
+def select_python(root, explicit=None, *, windows=None):
+    if explicit:
+        return Path(explicit).absolute()
+    windows = WINDOWS if windows is None else windows
+    candidates = ([root / '.venv' / 'Scripts' / 'python.exe'] if windows else
+                  [root / '.venv' / 'bin' / 'python', root / '.venv-openssl' / 'bin' / 'python'])
+    return next((candidate.absolute() for candidate in candidates if candidate.is_file()), Path(sys.executable).absolute())
 
 
 def initialize_workspace(root, python=None):
@@ -22,7 +32,7 @@ def initialize_workspace(root, python=None):
         raise ValueError('请移除项目 Codex 配置的符号链接后重试。')
     directory.mkdir(exist_ok=True)
     path = directory / 'config.toml'
-    content = ('[mcp_servers.ring_hub]\ncommand = ' + json.dumps(str(Path(python or sys.executable).absolute()), ensure_ascii=False)
+    content = ('[mcp_servers.ring_hub]\ncommand = ' + json.dumps(str(select_python(root, python)), ensure_ascii=False)
                + '\nargs = ' + json.dumps(['-B', str(root / 'mcp_server.py')], ensure_ascii=False)
                + '\ncwd = ' + json.dumps(str(root), ensure_ascii=False) + '\nstartup_timeout_sec = 20\n')
     if path.exists() and path.read_text() != content:
@@ -30,7 +40,7 @@ def initialize_workspace(root, python=None):
         if not backup.exists():
             shutil.copy2(path, backup)
             backup.chmod(0o600)
-    path.write_text(content, encoding='utf-8')
+    atomic_bytes(path, content.encode('utf-8'))
     path.chmod(0o600)
 
 

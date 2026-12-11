@@ -1,6 +1,6 @@
 """Loopback-only Ring Hub console."""
 import argparse
-import fcntl
+import platform_compat as fcntl
 import hashlib
 import json
 import os
@@ -127,6 +127,7 @@ def store_upload(root, upload):
                 errors(400, "这个录音文件是空的。")
             staged.flush()
             os.fsync(staged.fileno())
+            staged.close()
             signature = file_signature(temporary)
             index = 1
             while True:
@@ -144,7 +145,9 @@ def store_upload(root, upload):
                 }
                 write_job(path, job)
                 try:
-                    os.link(temporary, target)
+                    fcntl.publish_new(temporary, target)
+                    job["signature"] = file_signature(target)
+                    write_job(path, job)
                 except FileExistsError:
                     path.unlink(missing_ok=True)
                     index += 1
@@ -154,6 +157,7 @@ def store_upload(root, upload):
                 else:
                     return job
         finally:
+            staged.close()
             temporary.unlink(missing_ok=True)
 
 
@@ -229,7 +233,7 @@ def create_app(root=ROOT, *, start_watcher=True):
                 watcher = subprocess.Popen(
                     [sys.executable, "-u", "-B", str(root / "语音记忆底座.py")],
                     cwd=root, stdout=log, stderr=subprocess.STDOUT,
-                    stdin=subprocess.DEVNULL, start_new_session=True,
+                    stdin=subprocess.DEVNULL, **fcntl.process_group_options(),
                 )
 
     @asynccontextmanager
@@ -675,7 +679,7 @@ def launch():
                 process = subprocess.Popen(
                     [sys.executable, "-B", __file__, "--port", str(port)],
                     cwd=ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                    start_new_session=True,
+                    **fcntl.process_group_options(),
                 )
             for _ in range(60):
                 if ready(url):

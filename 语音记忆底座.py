@@ -1,5 +1,5 @@
 import argparse
-import fcntl
+import platform_compat as fcntl
 import hashlib
 import json
 import logging
@@ -112,18 +112,7 @@ def available_name(folder, stem, extension, suffix):
 
 
 def atomic_write(path, content, *, replace=False):
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".正在保存-", delete=False) as temporary:
-        temporary_path = Path(temporary.name)
-        try:
-            temporary.write(content)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-            if replace:
-                os.replace(temporary_path, path)
-            else:
-                os.link(temporary_path, path)
-        finally:
-            temporary_path.unlink(missing_ok=True)
+    fcntl.atomic_bytes(path, content, replace=replace)
 
 
 def timestamp(seconds):
@@ -245,17 +234,17 @@ def process_recording(model, source, signature):
     archive_path = ARCHIVE / progress["archive"]
     while True:
         try:
-            os.link(source, archive_path, follow_symlinks=False)
+            fcntl.publish_new(source, archive_path)
             break
         except FileExistsError:
-            if file_signature(archive_path) == signature:
+            if file_signature(archive_path) == signature or fcntl.files_match(source, archive_path):
                 break
             suffix = datetime.now().strftime("%Y%m%d_%H%M%S")
             archive_path = available_name(ARCHIVE, source.stem, source.suffix, suffix)
             progress["archive"] = archive_path.name
             atomic_write(receipt, json.dumps(progress).encode(), replace=True)
 
-    if file_signature(source) == signature and file_signature(archive_path) == signature:
+    if file_signature(source) == signature and (file_signature(archive_path) == signature or fcntl.files_match(source, archive_path)):
         source.unlink()
         receipt.unlink(missing_ok=True)
         report_web_job(DATA, source, signature, "complete", message="")

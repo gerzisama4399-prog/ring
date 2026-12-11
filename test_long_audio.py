@@ -1,4 +1,5 @@
 import json
+import errno
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -87,6 +88,10 @@ class LongAudioTest(unittest.TestCase):
             grades={g['slice_id']:g for g in result['slice_grades']}
             self.assertEqual(grades['recording-0']['importance'],'低')
             self.assertEqual(grades['recording-1']['skip_reason'],'已由后文更新·不重复派单')
+
+    def test_retry_and_archive_on_a_filesystem_without_hardlinks(self):
+        with patch('platform_compat.os.link', side_effect=OSError(errno.EXDEV, 'cross-device')):
+            self.test_retry_uses_existing_transcript_without_transcribing()
 
     def test_retry_uses_existing_transcript_without_transcribing(self):
         import hashlib
