@@ -1,0 +1,26 @@
+API配置.txt
+我的任务清单.txt
+本地隐私拦截词.txt
+ring_hub.db*
+.底座数据/
+.venv*/
+__pycache__/
+*.py[cod]
+.DS_Store
+.codex/
+旧版备份/
+今日处理反馈简报.md
+4_AI任务产出/
+1_待处理录音/*
+!1_待处理录音/.gitkeep
+2_已处理归档/*
+!2_已处理归档/.gitkeep
+3_个人记忆库/*
+!3_个人记忆库/.gitkeep
+*.log
+.env
+.env.*
+# Legacy local launch shortcuts; the portable launcher supersedes them.
+双击启动底座.command
+启动指环终端网页.command
+检查总账与MCP自测.command
